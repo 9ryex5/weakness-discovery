@@ -2,8 +2,7 @@
   "id": "weakness-discovery",
   "title": "Weakness Discovery",
   "description": "Discovers and displays a token's damage immunities/resistances/vulnerabilities and condition immunities during combat. Hover a token to see discovered traits.",
-  "url": "https://github.com/9ryex5/weakness-discovery",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "compatibility": {
     "minimum": "14",
     "verified": "14"
@@ -12,20 +11,25 @@
     {
       "name": "Ryex",
       "url": "https://www.patreon.com/ryex",
-      "discord": "Ryex#8149"
+      "discord": "Ryex#8149",
+      "flags": {}
     }
   ],
+  "socket": true,
   "esmodules": [
     "scripts/weakness-discovery.mjs"
   ],
   "styles": [
-    "styles/weakness-discovery.css"
+    {
+      "src": "styles/weakness-discovery.css"
+    }
   ],
   "languages": [
     {
       "lang": "en",
       "name": "English",
-      "path": "lang/en.json"
+      "path": "lang/en.json",
+      "flags": {}
     }
   ],
   "relationships": {
@@ -38,5 +42,7 @@
     ]
   },
   "manifest": "https://www.dropbox.com/scl/fi/53h328sskmdmpsv5r6xtg/module.json?rlkey=mkslfdb5m6pz4fe7fop03yymw&dl=1",
-  "download": "https://www.dropbox.com/scl/fi/fp5ef42ntjr0v79cvt3xe/weakness-discovery.zip?rlkey=e9aied8jlx59zlvjm9rh3dqb8&dl=1"
+  "download": "https://www.dropbox.com/scl/fi/fp5ef42ntjr0v79cvt3xe/weakness-discovery.zip?rlkey=e9aied8jlx59zlvjm9rh3dqb8&dl=1",
+  "url": "https://github.com/9ryex5/weakness-discovery",
+  "flags": {}
 }

@@ -317,6 +317,45 @@ function applyDiscovery(payload) {
  * }
  * Returns whether something new was written (GM path only).
  */
+/**
+ * Build the list of first-time discovery items this payload would add (read-only).
+ */
+function previewNewDiscoveries(payload) {
+  if (!payload?.actorUuid) return [];
+  const key = payload.actorUuid;
+  const all = getCombatDiscoveries();
+  const entry = all[key] ?? { damage: {}, conditions: {} };
+  const conditions = normalizeConditions(entry.conditions);
+  const isNew = [];
+
+  if (payload.damage?.type) {
+    const { type, category } = payload.damage;
+    if (!entry.damage?.[type] && isDamageCategoryEnabled(category)) {
+      isNew.push({
+        kind: "damage",
+        id: type,
+        label: damageLabel(type),
+        icon: `modules/${MODULE_ID}/images/${type}.webp`,
+        category
+      });
+    }
+  }
+
+  if (payload.condition && TRACKED_CONDITIONS.includes(payload.condition) && isConditionDiscoveryEnabled()) {
+    const id = payload.condition;
+    if (!conditions[id]) {
+      isNew.push({
+        kind: "condition",
+        id,
+        label: conditionLabel(id),
+        category: "immunity",
+        icon: CONDITION_ICONS[id] ?? CORE_CONDITION_FALLBACK[id] ?? "icons/svg/aura.svg"
+      });
+    }
+  }
+  return isNew;
+}
+
 async function applyDiscoveryNow(payload) {
   if (!game.combat || !payload?.actorUuid) {
     wdLog("applyDiscovery aborted", { hasCombat: !!game.combat, payload });
@@ -325,8 +364,17 @@ async function applyDiscoveryNow(payload) {
 
   // Non-GMs never touch the Combat document — forward to the GM
   if (!game.user.isGM) {
-    wdLog("applyDiscovery: player emitting socket", payload);
+    const pending = previewNewDiscoveries(payload);
+    wdLog("applyDiscovery: player emitting socket", payload, { pending });
     game.socket.emit(`module.${MODULE_ID}`, { action: "discover", payload });
+    // Optimistic local flash so the acting player sees feedback immediately
+    if (pending.length) {
+      showDiscoveryFlashes({
+        targetTokenId: payload.targetTokenId ?? null,
+        actorUuid: payload.actorUuid,
+        items: pending
+      });
+    }
     return false;
   }
 
@@ -342,27 +390,31 @@ async function applyDiscoveryNow(payload) {
 
   if (payload.damage?.type) {
     const { type, category } = payload.damage;
-    const prev = normalizeDamageEntry(entry.damage[type]);
-    if (prev.category !== category || !entry.damage[type]) {
-      const firstTime = !entry.damage[type];
-      entry.damage[type] = {
-        category,
-        discoveredBy: firstTime ? discoveredBy : (prev.discoveredBy || discoveredBy)
-      };
-      changed = true;
-      if (firstTime) {
-        isNew.push({
-          kind: "damage",
-          id: type,
-          label: damageLabel(type),
-          icon: `modules/${MODULE_ID}/images/${type}.webp`,
-          category
-        });
+    if (!isDamageCategoryEnabled(category)) {
+      wdLog("applyDiscovery: category disabled", category);
+    } else {
+      const prev = normalizeDamageEntry(entry.damage[type]);
+      if (prev.category !== category || !entry.damage[type]) {
+        const firstTime = !entry.damage[type];
+        entry.damage[type] = {
+          category,
+          discoveredBy: firstTime ? discoveredBy : (prev.discoveredBy || discoveredBy)
+        };
+        changed = true;
+        if (firstTime) {
+          isNew.push({
+            kind: "damage",
+            id: type,
+            label: damageLabel(type),
+            icon: `modules/${MODULE_ID}/images/${type}.webp`,
+            category
+          });
+        }
       }
     }
   }
 
-  if (payload.condition && TRACKED_CONDITIONS.includes(payload.condition)) {
+  if (payload.condition && TRACKED_CONDITIONS.includes(payload.condition) && isConditionDiscoveryEnabled()) {
     const id = payload.condition;
     if (!entry.conditions[id]) {
       entry.conditions[id] = { discoveredBy };
@@ -392,13 +444,28 @@ async function applyDiscoveryNow(payload) {
       action: "flash",
       targetTokenId: payload.targetTokenId ?? null,
       actorUuid: payload.actorUuid,
-      items: isNew
+      items: isNew,
+      // Acting player already showed an optimistic flash; skip them on receive
+      skipUserId: payload.requestingUserId ?? null
     };
     game.socket.emit(`module.${MODULE_ID}`, flashPayload);
-    // Active GM also shows locally
+    // Active GM also shows locally (unless they were the requesting player — they aren't)
     showDiscoveryFlashes(flashPayload);
   }
   return true;
+}
+
+/** In-flight discoveries so parallel hooks (midi + dnd5e) only act once. */
+const pendingDiscoveries = new Set();
+
+function beginPending(id) {
+  if (pendingDiscoveries.has(id)) return false;
+  pendingDiscoveries.add(id);
+  return true;
+}
+
+function endPending(id, delayMs = 2500) {
+  setTimeout(() => pendingDiscoveries.delete(id), delayMs);
 }
 
 /**
@@ -415,12 +482,20 @@ async function discoverDamage(actor, damageType, category, context = {}) {
   const prev = existing ? normalizeDamageEntry(existing) : null;
   if (prev?.category === category) return;
 
-  await applyDiscovery({
-    actorUuid: key,
-    targetTokenId: context.targetTokenId ?? null,
-    discoveredBy: currentDiscovererName(context.discoveredBy),
-    damage: { type: damageType, category }
-  });
+  const pendId = `dmg:${key}:${damageType}`;
+  if (!beginPending(pendId)) return;
+
+  try {
+    await applyDiscovery({
+      actorUuid: key,
+      targetTokenId: context.targetTokenId ?? null,
+      discoveredBy: currentDiscovererName(context.discoveredBy),
+      requestingUserId: game.user.id,
+      damage: { type: damageType, category }
+    });
+  } finally {
+    endPending(pendId);
+  }
 }
 
 /**
@@ -437,12 +512,20 @@ async function discoverConditionImmunity(actor, conditionId, context = {}) {
   const existing = normalizeConditions(getCombatDiscoveries()[key]?.conditions);
   if (existing[conditionId]) return;
 
-  await applyDiscovery({
-    actorUuid: key,
-    targetTokenId: context.targetTokenId ?? null,
-    discoveredBy: currentDiscovererName(context.discoveredBy),
-    condition: conditionId
-  });
+  const pendId = `cond:${key}:${conditionId}`;
+  if (!beginPending(pendId)) return;
+
+  try {
+    await applyDiscovery({
+      actorUuid: key,
+      targetTokenId: context.targetTokenId ?? null,
+      discoveredBy: currentDiscovererName(context.discoveredBy),
+      requestingUserId: game.user.id,
+      condition: conditionId
+    });
+  } finally {
+    endPending(pendId);
+  }
 }
 
 /**
@@ -651,6 +734,17 @@ const FLASH_DURATION = 2800; // ms
 const FLASH_RISE = 40;       // px travelled upwards
 const flashQueue = [];
 let flashRunning = false;
+/** Recently shown flashes on this client (prevents duplicates from multi-hooks / socket). */
+const recentFlashKeys = new Set();
+
+function flashDedupeKey(payload, item) {
+  return `${payload?.actorUuid ?? ""}:${item?.kind ?? ""}:${item?.id ?? ""}`;
+}
+
+function markFlashShown(key) {
+  recentFlashKeys.add(key);
+  setTimeout(() => recentFlashKeys.delete(key), FLASH_DURATION + 500);
+}
 
 /** "Force Resistance", "Poisoned Immunity", ... (localized on each client) */
 function flashLabel(item) {
@@ -714,7 +808,14 @@ async function processFlashQueue() {
  */
 function showDiscoveryFlashes(payload) {
   if (!payload?.items?.length || !canvas?.stage) return;
-  for (const item of payload.items) flashQueue.push({ payload, item });
+  for (const item of payload.items) {
+    const key = flashDedupeKey(payload, item);
+    if (recentFlashKeys.has(key)) continue;
+    // Also skip if already waiting in the queue
+    if (flashQueue.some(q => flashDedupeKey(q.payload, q.item) === key)) continue;
+    markFlashShown(key);
+    flashQueue.push({ payload, item });
+  }
   processFlashQueue();
 }
 
@@ -728,8 +829,9 @@ Hooks.once("init", () => {
   game.settings.register(MODULE_ID, "debug", {
     name: "Debug logging",
     hint: "Write discovery diagnostics to the browser console (F12).",
-    scope: "client",
+    scope: "world",
     config: true,
+    restricted: true,
     type: Boolean,
     default: false
   });
@@ -824,22 +926,28 @@ Hooks.once("ready", () => {
   // Socket: players request discovery writes; everyone receives first-discovery flashes
   game.socket.on(`module.${MODULE_ID}`, async (data) => {
     if (data?.action === "flash") {
-      // GM already showed locally when writing; skip duplicate on the writer
+      // Skip clients that already showed this flash (GM writer, or optimistic player)
       if (game.user.isGM) {
         const writer = game.users.activeGM
           ?? game.users.filter(u => u.isGM && u.active).sort((a, b) => a.id.localeCompare(b.id))[0];
         if (writer?.id === game.user.id) return;
       }
+      if (data.skipUserId && data.skipUserId === game.user.id) return;
       showDiscoveryFlashes(data);
       return;
     }
 
-    if (!game.user.isGM) return;
-    // Only one GM writes (prefer activeGM; fall back to lowest-id GM)
-    const writer = game.users.activeGM
-      ?? game.users.filter(u => u.isGM && u.active).sort((a, b) => a.id.localeCompare(b.id))[0];
-    if (writer?.id !== game.user.id) return;
     if (data?.action === "discover" && data.payload) {
+      if (!game.user.isGM) return;
+      // Only one GM writes (prefer activeGM; fall back to lowest-id GM)
+      const writer = game.users.activeGM
+        ?? game.users.filter(u => u.isGM && u.active).sort((a, b) => a.id.localeCompare(b.id))[0];
+      if (!writer) {
+        console.warn(`${MODULE_ID} | No active GM to store discovery`);
+        return;
+      }
+      if (writer.id !== game.user.id) return;
+      wdLog("socket discover received", data.payload);
       await applyDiscovery(data.payload);
     }
   });
@@ -913,6 +1021,15 @@ function discoverTypesForActor(actor, types, sourceLabel, context = {}) {
  * Stock dnd5e: after damage is applied.
  * Signature varies by version: (actor, amount, options) or (actor, damages, options).
  */
+function contextForActor(actor) {
+  const token = actor?.getActiveTokens?.(true)?.[0]
+    ?? canvas?.tokens?.placeables?.find(t => t.actor?.id === actor?.id);
+  return {
+    targetTokenId: token?.id ?? null,
+    discoveredBy: currentDiscovererName()
+  };
+}
+
 Hooks.on("dnd5e.applyDamage", (actor, second, options) => {
   wdLog("hook dnd5e.applyDamage", {
     actor: actor?.name,
@@ -926,7 +1043,7 @@ Hooks.on("dnd5e.applyDamage", (actor, second, options) => {
     options?.damages,
     options?.originatingMessage?.rolls
   );
-  discoverTypesForActor(actor, types, "dnd5e.applyDamage");
+  discoverTypesForActor(actor, types, "dnd5e.applyDamage", contextForActor(actor));
 });
 
 /**
@@ -939,7 +1056,7 @@ Hooks.on("dnd5e.calculateDamage", (actor, damages, options) => {
     optionsKeys: options ? Object.keys(options) : null
   });
   const types = extractDamageTypes(damages, options);
-  discoverTypesForActor(actor, types, "dnd5e.calculateDamage");
+  discoverTypesForActor(actor, types, "dnd5e.calculateDamage", contextForActor(actor));
 });
 
 /**
