@@ -1,0 +1,74 @@
+<div class="wd-tooltip-body">
+  {{#if empty}}
+    <div class="wd-empty">{{localize "WEAKNESS-DISCOVERY.Empty"}}</div>
+  {{else}}
+    {{#if hasDamage}}
+      <div class="wd-section">
+        <div class="wd-section-title">{{localize "WEAKNESS-DISCOVERY.Damage.Immunity"}}</div>
+        <div class="wd-row">
+          <div class="wd-icons">
+            {{#each immunities}}
+              <img class="wd-icon immunity" src="{{icon}}" title="{{label}}" alt="{{label}}" data-tooltip="{{label}}">
+            {{else}}
+              <span class="wd-empty">—</span>
+            {{/each}}
+          </div>
+        </div>
+      </div>
+
+      <div class="wd-section">
+        <div class="wd-section-title">{{localize "WEAKNESS-DISCOVERY.Damage.Resistance"}}</div>
+        <div class="wd-row">
+          <div class="wd-icons">
+            {{#each resistances}}
+              <img class="wd-icon resistance" src="{{icon}}" title="{{label}}" alt="{{label}}" data-tooltip="{{label}}">
+            {{else}}
+              <span class="wd-empty">—</span>
+            {{/each}}
+          </div>
+        </div>
+      </div>
+
+      <div class="wd-section">
+        <div class="wd-section-title">{{localize "WEAKNESS-DISCOVERY.Damage.Normal"}}</div>
+        <div class="wd-row">
+          <div class="wd-icons">
+            {{#each normals}}
+              <img class="wd-icon normal" src="{{icon}}" title="{{label}}" alt="{{label}}" data-tooltip="{{label}}">
+            {{else}}
+              <span class="wd-empty">—</span>
+            {{/each}}
+          </div>
+        </div>
+      </div>
+
+      <div class="wd-section">
+        <div class="wd-section-title">{{localize "WEAKNESS-DISCOVERY.Damage.Vulnerability"}}</div>
+        <div class="wd-row">
+          <div class="wd-icons">
+            {{#each vulnerabilities}}
+              <img class="wd-icon vulnerability" src="{{icon}}" title="{{label}}" alt="{{label}}" data-tooltip="{{label}}">
+            {{else}}
+              <span class="wd-empty">—</span>
+            {{/each}}
+          </div>
+        </div>
+      </div>
+    {{/if}}
+
+    {{#if hasConditions}}
+      <div class="wd-section">
+        <div class="wd-section-title">{{localize "WEAKNESS-DISCOVERY.Conditions.Title"}}</div>
+        <div class="wd-row">
+          <div class="wd-icons">
+            {{#each conditionImmunities}}
+              <img class="wd-condition-icon" src="{{icon}}" title="{{label}}" alt="{{label}}" data-tooltip="{{label}}">
+            {{else}}
+              <span class="wd-empty">—</span>
+            {{/each}}
+          </div>
+        </div>
+      </div>
+    {{/if}}
+  {{/if}}
+</div>

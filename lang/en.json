@@ -1,0 +1,19 @@
+{
+  "WEAKNESS-DISCOVERY": {
+    "Title": "Weakness Discovery",
+    "TooltipTitle": "Discovered Traits",
+	"DiscoveredBy": "by {name}",
+    "Damage": {
+      "Immunity": "Immunity",
+      "Resistance": "Resistance",
+      "Normal": "Normal",
+      "Vulnerability": "Vulnerability",
+      "None": "No damage types discovered yet"
+    },
+    "Conditions": {
+      "Title": "Condition Immunities",
+      "None": "No condition immunities discovered yet"
+    },
+    "Empty": "Nothing discovered yet for this creature."
+  }
+}

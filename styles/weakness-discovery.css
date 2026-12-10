@@ -1,0 +1,158 @@
+/* Weakness Discovery – overlay tooltip (Sephral-style) */
+
+/* Layer above the canvas, below Foundry windows / interface chrome */
+#wd-layer {
+  position: fixed;
+  inset: 0;
+  z-index: calc(var(--z-index-canvas, 0) + 10);
+  pointer-events: none;
+}
+
+.wd-tooltip {
+  position: fixed;
+  left: 0;
+  top: 0;
+  min-width: 160px;
+  max-width: 280px;
+  padding: 0.45rem 0.6rem;
+  border: 1px solid #555;
+  border-radius: 6px;
+  background: rgba(20, 20, 25, 0.94);
+  color: #eee;
+  font-size: 0.85rem;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.55);
+  /* Allow hovering the panel and its icons */
+  pointer-events: auto;
+  will-change: transform;
+}
+
+.wd-tooltip .wd-section {
+  margin-bottom: 0.4rem;
+}
+
+.wd-tooltip .wd-section:last-child {
+  margin-bottom: 0;
+}
+
+.wd-tooltip .wd-section-title {
+  font-weight: 700;
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #aaa;
+  margin-bottom: 0.18rem;
+  border-bottom: 1px solid #444;
+  padding-bottom: 0.1rem;
+}
+
+.wd-tooltip .wd-icons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.22rem;
+  align-items: center;
+}
+
+.wd-tooltip .wd-icon {
+  width: 22px;
+  height: 22px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.08);
+  object-fit: contain;
+  padding: 1px;
+  cursor: default;
+  pointer-events: auto;
+}
+
+.wd-tooltip .wd-icon.immunity {
+  box-shadow: 0 0 0 1px #6cf;
+}
+
+.wd-tooltip .wd-icon.resistance {
+  box-shadow: 0 0 0 1px #8c8;
+}
+
+.wd-tooltip .wd-icon.normal {
+  box-shadow: 0 0 0 1px #aaa;
+}
+
+.wd-tooltip .wd-icon.vulnerability {
+  box-shadow: 0 0 0 1px #f86;
+}
+
+/* Condition icons: force white so they stay readable on the dark panel */
+.wd-tooltip .wd-icon.condition {
+  background: transparent;
+  box-shadow: none;
+  filter: brightness(0) invert(1);
+}
+
+.wd-tooltip .wd-empty {
+  font-style: italic;
+  color: #888;
+  font-size: 0.75rem;
+}
+
+/* Secondary tip when hovering an icon inside the main tooltip */
+.wd-icon-tip {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 20;
+  max-width: 240px;
+  padding: 0.25rem 0.45rem;
+  border-radius: 4px;
+  border: 1px solid #666;
+  background: rgba(10, 10, 14, 0.96);
+  color: #f0f0f0;
+  font-size: 0.75rem;
+  line-height: 1.25;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+  will-change: transform;
+}
+
+.wd-flash {
+  position: fixed;
+  left: 0;
+  top: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.28rem 0.5rem;
+  border-radius: 5px;
+  border: 1px solid #6a6a6a;
+  background: rgba(18, 18, 24, 0.92);
+  color: #f2f2f2;
+  font-size: 0.8rem;
+  font-weight: 600;
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.5);
+  pointer-events: none;
+  opacity: 0;
+  will-change: transform, opacity;
+}
+
+.wd-flash-icon {
+  width: 20px;
+  height: 20px;
+  object-fit: contain;
+}
+
+.wd-flash-icon.condition {
+  filter: brightness(0) invert(1);
+}
+
+.wd-flash-icon.immunity {
+  filter: drop-shadow(0 0 2px #6cf);
+}
+
+.wd-flash-icon.resistance {
+  filter: drop-shadow(0 0 2px #8c8);
+}
+
+.wd-flash-icon.vulnerability {
+  filter: drop-shadow(0 0 2px #f86);
+}
+
+.wd-flash-label {
+  white-space: nowrap;
+}
