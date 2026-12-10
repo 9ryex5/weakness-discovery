@@ -1,12 +1,8 @@
 # Weakness Discovery
 
-**Learn enemy defenses the way the party would — by hitting them.**
+**Learn enemy defenses the way a party would... by hitting them.**
 
-Weakness Discovery tracks what your table has *actually* learned about a creature during combat. Damage types and condition immunities stay hidden until someone tests them. Hover a token to review what the party has uncovered so far.
-
-![Damage type discovery](media/damage-discovery.gif)
-
-![Condition immunity discovery](media/condition-discovery.gif)
+Weakness Discovery tracks what your party has *actually* learned about a creature during combat. Damage types and condition immunities stay hidden until someone tests them. Hover a token to review what the party has uncovered so far.
 
 ---
 
@@ -17,16 +13,16 @@ Weakness Discovery tracks what your table has *actually* learned about a creatur
 At the start of a combat, every creature’s discovered traits are empty. As the fight goes on:
 
 - **Damage** — When a creature takes (or fully shrugs off) a typed damage, that type is classified for the party as **Immunity**, **Resistance**, **Normal**, or **Vulnerability**.
+<img width="1645" height="1006" alt="Foundry_Virtual_Tabletop_BjuNZSrJbI" src="https://github.com/user-attachments/assets/227c2aa6-2c5c-49ef-96e1-6e494eb5de4b" />
+
 - **Conditions** — When something tries to apply a condition and the target is immune, that **condition immunity** is revealed.
+<img width="1574" height="998" alt="Foundry_Virtual_Tabletop_nddPxnu0WW" src="https://github.com/user-attachments/assets/44266a41-8536-44de-8e71-edf1baba6989" />
 
 Everything is shared with every player in the combat. When the combat ends, the data is cleared so nothing carries over into the next fight.
 
 ### Hover to inspect
 
-Hover a token for about a second during combat. A compact panel appears beside it with the traits discovered so far:
-
-- Immunity / Resistance / Normal / Vulnerability (icons per damage type)
-- Condition immunities (using the system’s condition icons)
+Hover a token during combat and a panel appears beside it with the traits discovered so far:
 
 Empty categories are hidden. Hover an icon to see its name and who first discovered it (e.g. `Fire | by Alyndra`).
 
