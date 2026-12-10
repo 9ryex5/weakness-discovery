@@ -2,7 +2,7 @@
   "id": "weakness-discovery",
   "title": "Weakness Discovery",
   "description": "Discovers and displays a token's damage immunities/resistances/vulnerabilities and condition immunities during combat. Hover a token to see discovered traits.",
-  "url": "https://www.patreon.com/ryex",
+  "url": "https://github.com/9ryex5/weakness-discovery",
   "version": "0.0.1",
   "compatibility": {
     "minimum": "14",
