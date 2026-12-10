@@ -3,6 +3,7 @@
 Weakness Discovery tracks what your party has *actually* learned about a creature during combat. Damage types and condition immunities stay hidden until someone tests them. Hover a token to review what the party has uncovered so far.
 
 ---
+### Usage
 
 - **Damage**: When a creature takes (or fully shrugs off) a typed damage, that type is classified for the party as Immunity, Resistance, Normal, or Vulnerability.
 <img width="822" height="503" alt="Foundry_Virtual_Tabletop_BjuNZSrJbI" src="https://github.com/user-attachments/assets/227c2aa6-2c5c-49ef-96e1-6e494eb5de4b" />
