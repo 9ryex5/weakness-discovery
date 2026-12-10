@@ -26,4 +26,5 @@ Everything is shared with every player in the combat. When the combat ends, the 
 
 ### Support the creator
 
+- [Discord](https://discord.com/invite/ERvvwp5jVm)
 - [Patreon](https://www.patreon.com/ryex)
