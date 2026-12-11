@@ -11,6 +11,41 @@ const DAMAGE_TYPES = [
   "necrotic", "piercing", "poison", "psychic", "radiant", "slashing", "thunder"
 ];
 
+/** Default tint colors for damage-type SVG icons */
+const DEFAULT_ICON_COLORS = {
+  acid: "#57ff36",
+  bludgeoning: "#8a8a8a",
+  cold: "#36d0ff",
+  fire: "#ff6536",
+  lightning: "#ffe136",
+  necrotic: "#454545",
+  piercing: "#8a8a8a",
+  poison: "#3018a8",
+  psychic: "#d94390",
+  force: "#2f28e0",
+  radiant: "#f5e493",
+  thunder: "#4c80d9",
+  slashing: "#8a8a8a"
+};
+
+function damageIconPath(type) {
+  // Root-relative path so CSS mask-image resolves reliably in Foundry
+  return `/modules/${MODULE_ID}/images/${type}.svg`;
+}
+
+function getIconColors() {
+  try {
+    const stored = game.settings.get(MODULE_ID, "iconColors");
+    return foundry.utils.mergeObject(foundry.utils.deepClone(DEFAULT_ICON_COLORS), stored ?? {}, { inplace: false });
+  } catch (_) {
+    return { ...DEFAULT_ICON_COLORS };
+  }
+}
+
+function iconColorFor(type) {
+  return getIconColors()[type] ?? DEFAULT_ICON_COLORS[type] ?? "#ffffff";
+}
+
 /** Conditions tracked for immunity discovery */
 const TRACKED_CONDITIONS = [
   "blinded", "charmed", "deafened", "exhaustion", "frightened",
@@ -233,7 +268,14 @@ function iconRow(entries, cssClass) {
     const tip = by
       ? `${e.label} | ${game.i18n.format("WEAKNESS-DISCOVERY.DiscoveredBy", { name: by })}`
       : e.label;
-    return `<img class="wd-icon ${cssClass}" src="${escapeHtml(e.icon)}" alt="${escapeHtml(e.label)}" data-wd-tip="${escapeHtml(tip)}">`;
+    // Damage icons: colored SVG via CSS mask; conditions: plain <img>
+    if (cssClass === "condition") {
+      return `<img class="wd-icon ${cssClass}" src="${escapeHtml(e.icon)}" alt="${escapeHtml(e.label)}" data-wd-tip="${escapeHtml(tip)}">`;
+    }
+    const color = iconColorFor(e.type);
+    const src = escapeHtml(e.icon);
+    // Put mask URL on the element directly — var(--url) is unreliable for mask-image
+    return `<span class="wd-icon wd-icon-mask ${cssClass}" style="background-color:${escapeHtml(color)};-webkit-mask-image:url('${src}');mask-image:url('${src}');" role="img" aria-label="${escapeHtml(e.label)}" data-wd-tip="${escapeHtml(tip)}"></span>`;
   }).join("");
 }
 
@@ -259,7 +301,7 @@ function buildTooltipHtml(discoveries) {
     const entry = {
       type,
       label: damageLabel(type),
-      icon: `modules/${MODULE_ID}/images/${type}.webp`,
+      icon: damageIconPath(type),
       discoveredBy: discoveredBy || "",
       discoveredByUuid: discoveredByUuid || null
     };
@@ -415,7 +457,7 @@ function previewNewDiscoveries(payload) {
         kind: "damage",
         id: type,
         label: damageLabel(type),
-        icon: `modules/${MODULE_ID}/images/${type}.webp`,
+        icon: damageIconPath(type),
         category
       });
     }
@@ -485,7 +527,7 @@ async function applyDiscoveryNow(payload) {
           kind: "damage",
           id: type,
           label: damageLabel(type),
-          icon: `modules/${MODULE_ID}/images/${type}.webp`,
+          icon: damageIconPath(type),
           category
         });
       }
@@ -857,8 +899,17 @@ async function playFlash(payload, item) {
   const rect = screenRect(token);
   const el = document.createElement("div");
   el.className = "wd-flash";
+  let iconHtml;
+  if (item.kind === "condition") {
+    iconHtml = `<img class="wd-flash-icon condition" src="${escapeHtml(item.icon)}" alt="">`;
+  } else {
+    const type = item.id;
+    const color = iconColorFor(type);
+    const src = escapeHtml(item.icon || damageIconPath(type));
+    iconHtml = `<span class="wd-flash-icon wd-icon-mask ${escapeHtml(item.category || "")}" style="background-color:${escapeHtml(color)};-webkit-mask-image:url('${src}');mask-image:url('${src}');"></span>`;
+  }
   el.innerHTML = `
-    <img class="wd-flash-icon ${item.kind === "condition" ? "condition" : (item.category || "")}" src="${escapeHtml(item.icon)}" alt="">
+    ${iconHtml}
     <span class="wd-flash-label">${escapeHtml(flashLabel(item))}</span>`;
   ensureLayer().append(el);
 
@@ -919,6 +970,10 @@ function showDiscoveryFlashes(payload) {
 
 Hooks.once("init", () => {
   console.log(`${MODULE_ID} | Initializing Weakness Discovery`);
+
+  foundry.applications.handlebars.loadTemplates([
+    `modules/${MODULE_ID}/templates/icon-colors.hbs`
+  ]).catch(() => {});
 
   game.settings.register(MODULE_ID, "debug", {
     name: "Debug logging",
@@ -986,7 +1041,122 @@ Hooks.once("init", () => {
     type: Boolean,
     default: false
   });
+
+  game.settings.register(MODULE_ID, "iconColors", {
+    name: "Icon Colors",
+    hint: "Per-damage-type colors for discovery icons.",
+    scope: "world",
+    config: false,
+    restricted: true,
+    type: Object,
+    default: DEFAULT_ICON_COLORS
+  });
+
+  game.settings.registerMenu(MODULE_ID, "iconColorsMenu", {
+    name: "Icon Colors",
+    label: "Icon Colors",
+    hint: "Choose a color for each damage type icon.",
+    icon: "fas fa-palette",
+    restricted: true,
+    type: IconColorsConfig
+  });
 });
+
+/* -------------------------------------------------------------------------- */
+/* Icon Colors config window (GM)                                             */
+/* -------------------------------------------------------------------------- */
+
+const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
+
+class IconColorsConfig extends HandlebarsApplicationMixin(ApplicationV2) {
+  static DEFAULT_OPTIONS = {
+    id: "wd-icon-colors",
+    tag: "form",
+    window: {
+      title: "Weakness Discovery — Icon Colors",
+      icon: "fas fa-palette",
+      contentClasses: ["standard-form", "wd-icon-colors-app"]
+    },
+    position: { width: 420 },
+    form: {
+      handler: IconColorsConfig.onSubmit,
+      closeOnSubmit: true,
+      submitOnChange: false
+    },
+    actions: {
+      resetDefaults: IconColorsConfig.onReset
+    }
+  };
+
+  static PARTS = {
+    body: {
+      template: `modules/${MODULE_ID}/templates/icon-colors.hbs`
+    },
+    footer: {
+      template: "templates/generic/form-footer.hbs"
+    }
+  };
+
+  async _prepareContext(options) {
+    const colors = getIconColors();
+    const types = DAMAGE_TYPES.map(type => {
+      const color = colors[type] ?? DEFAULT_ICON_COLORS[type] ?? "#ffffff";
+      const icon = damageIconPath(type);
+      return {
+        type,
+        label: damageLabel(type),
+        color,
+        icon,
+        style: `background-color:${color};-webkit-mask-image:url('${icon}');mask-image:url('${icon}');`
+      };
+    });
+    return {
+      types,
+      buttons: [
+        { type: "button", action: "resetDefaults", icon: "fas fa-undo", label: "Reset Defaults" },
+        { type: "submit", icon: "fas fa-save", label: "Save Changes" }
+      ]
+    };
+  }
+
+  static async onSubmit(event, form, formData) {
+    const data = foundry.utils.expandObject(formData.object);
+    const colors = {};
+    for (const type of DAMAGE_TYPES) {
+      const v = data.colors?.[type];
+      colors[type] = typeof v === "string" && v ? v : (DEFAULT_ICON_COLORS[type] ?? "#ffffff");
+    }
+    await game.settings.set(MODULE_ID, "iconColors", colors);
+    ui.notifications.info("Weakness Discovery: icon colors saved.");
+  }
+
+  static async onReset(event, target) {
+    const root = this.element ?? target?.closest?.(".app, .application");
+    for (const type of DAMAGE_TYPES) {
+      const input = (this.element ?? root)?.querySelector?.(`input[name="colors.${type}"]`);
+      const color = DEFAULT_ICON_COLORS[type] ?? "#ffffff";
+      if (input) input.value = color;
+      const preview = (this.element ?? root)?.querySelector?.(`[data-preview="${type}"]`);
+      if (preview) {
+        preview.style.backgroundColor = color;
+        const src = damageIconPath(type);
+        preview.style.webkitMaskImage = `url('${src}')`;
+        preview.style.maskImage = `url('${src}')`;
+      }
+    }
+  }
+
+  _onRender(context, options) {
+    super._onRender?.(context, options);
+    this.element.querySelectorAll('input[type="color"][name^="colors."]').forEach(input => {
+      input.addEventListener("input", () => {
+        const type = input.name.replace("colors.", "");
+        const preview = this.element.querySelector(`[data-preview="${type}"]`);
+        if (preview) preview.style.backgroundColor = input.value;
+      });
+    });
+  }
+}
 
 /** Client preference: whether this user wants to see a damage category. */
 function isDamageCategoryVisible(category) {

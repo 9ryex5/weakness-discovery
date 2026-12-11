@@ -1,0 +1,12 @@
+<div class="wd-icon-colors-form standard-form">
+  <p class="notes">Pick a color for each damage type icon. These tints are used on hover tooltips and discovery flashes.</p>
+  <div class="wd-icon-colors-grid">
+    {{#each types}}
+    <div class="wd-icon-color-row form-group">
+      <span class="wd-icon wd-icon-mask" data-preview="{{type}}" style="{{style}}"></span>
+      <label class="wd-icon-color-label">{{label}}</label>
+      <input type="color" name="colors.{{type}}" value="{{color}}" data-dtype="String">
+    </div>
+    {{/each}}
+  </div>
+</div>

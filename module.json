@@ -2,7 +2,7 @@
   "id": "weakness-discovery",
   "title": "Weakness Discovery",
   "description": "Discovers and displays a token's damage immunities/resistances/vulnerabilities and condition immunities during combat. Hover a token to see discovered traits.",
-  "version": "0.0.3",
+  "version": "0.0.4",
   "compatibility": {
     "minimum": "14",
     "verified": "14"

@@ -61,6 +61,21 @@
   padding: 1px;
   cursor: default;
   pointer-events: auto;
+  display: inline-block;
+  flex: 0 0 auto;
+}
+
+/* Colored SVG damage icons via mask (mask URL set inline on the element) */
+.wd-icon-mask {
+  background-image: none !important;
+  -webkit-mask-size: contain;
+  mask-size: contain;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  mask-position: center;
+  -webkit-mask-mode: alpha;
+  mask-mode: alpha;
 }
 
 .wd-tooltip .wd-icon.immunity {
@@ -135,24 +150,64 @@
   width: 20px;
   height: 20px;
   object-fit: contain;
+  display: inline-block;
+  flex: 0 0 auto;
 }
 
 .wd-flash-icon.condition {
   filter: brightness(0) invert(1);
 }
 
-.wd-flash-icon.immunity {
+.wd-flash-icon.wd-icon-mask.immunity {
   filter: drop-shadow(0 0 2px #6cf);
 }
 
-.wd-flash-icon.resistance {
+.wd-flash-icon.wd-icon-mask.resistance {
   filter: drop-shadow(0 0 2px #8c8);
 }
 
-.wd-flash-icon.vulnerability {
+.wd-flash-icon.wd-icon-mask.vulnerability {
   filter: drop-shadow(0 0 2px #f86);
 }
 
 .wd-flash-label {
   white-space: nowrap;
+}
+
+/* Icon Colors config window */
+.wd-icon-colors-app .wd-icon-colors-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  max-height: 60vh;
+  overflow-y: auto;
+  padding-right: 0.25rem;
+}
+
+.wd-icon-colors-app .wd-icon-color-row {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin: 0;
+}
+
+.wd-icon-colors-app .wd-icon-color-row .wd-icon {
+  width: 24px;
+  height: 24px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.wd-icon-colors-app .wd-icon-color-label {
+  flex: 1;
+  margin: 0;
+}
+
+.wd-icon-colors-app input[type="color"] {
+  width: 2.5rem;
+  height: 1.75rem;
+  padding: 0;
+  border: 1px solid #555;
+  background: transparent;
+  cursor: pointer;
 }
