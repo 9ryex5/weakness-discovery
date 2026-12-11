@@ -5,14 +5,18 @@ Weakness Discovery tracks what your party has *actually* learned about a creatur
 ---
 ### Usage
 
-- **Damage**: When a creature takes (or fully shrugs off) a typed damage, that type is classified for the party as Immunity, Resistance, Normal, or Vulnerability.
-<img width="822" height="503" alt="Foundry_Virtual_Tabletop_BjuNZSrJbI" src="https://github.com/user-attachments/assets/227c2aa6-2c5c-49ef-96e1-6e494eb5de4b" />
+- When a creature takes (or fully shrugs off) a typed damage, that type is classified for the party as Immunity, Resistance, Normal, or Vulnerability.
+<img width="521" height="379" alt="Foundry_Virtual_Tabletop_wXzPWZli42" src="https://github.com/user-attachments/assets/9864568b-0dd0-4617-9385-b5078b22a062" />
 
-- **Conditions**: When something tries to apply a condition and the target is immune, that condition immunity is revealed.
-<img width="787" height="499" alt="Foundry_Virtual_Tabletop_nddPxnu0WW" src="https://github.com/user-attachments/assets/44266a41-8536-44de-8e71-edf1baba6989" />
+- When something tries to apply a condition and the target is immune, that condition immunity is revealed.
+<img width="422" height="347" alt="Foundry_Virtual_Tabletop_2uWs5R4Krj" src="https://github.com/user-attachments/assets/ba20463a-596c-4292-9a10-5dfd0ab6c7d2" />
+
 
 - Hover a token during combat to check all the traits discovered so far.
+<img width="377" height="299" alt="Foundry_Virtual_Tabletop_SPvRi0hvlf" src="https://github.com/user-attachments/assets/320f2d6b-8183-4e8c-aa5c-d0e1b96eef0b" />
+
 - Hover an icon to see who first discovered it.
+<img width="383" height="325" alt="Foundry_Virtual_Tabletop_TNWctckWKn" src="https://github.com/user-attachments/assets/7075540f-e677-4e70-a391-aa19adf5811b" />
 
 Everything is shared with every player in the combat. When the combat ends, the data is cleared so nothing carries over into the next fight.
 
