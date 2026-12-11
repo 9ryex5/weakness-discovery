@@ -18,13 +18,15 @@ Everything is shared with every player in the combat. When the combat ends, the 
 
 ---
 
-### Compatibility
+### Module Compatibility
 
+- [Hide NPC Names](https://foundryvtt.com/packages/hide-npc-names)
 - [Midi-QOL](https://foundryvtt.com/packages/midi-qol)
 
 ---
 
-### Support the creator
+### Support the creators
 
 - [Discord](https://discord.com/invite/ERvvwp5jVm)
 - [Patreon](https://www.patreon.com/ryex)
+- Icons from [Game-icons.net](https://game-icons.net/)
