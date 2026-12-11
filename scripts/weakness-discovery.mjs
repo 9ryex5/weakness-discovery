@@ -140,22 +140,81 @@ function escapeHtml(str) {
   }[ch]));
 }
 
-/** Normalize a stored damage entry to { category, discoveredBy }. */
+/** Normalize a stored damage entry to { category, discoveredBy, discoveredByUuid }. */
 function normalizeDamageEntry(value) {
-  if (value && typeof value === "object" && value.category) return value;
-  if (typeof value === "string") return { category: value, discoveredBy: "" };
-  return { category: "normal", discoveredBy: "" };
+  if (value && typeof value === "object" && value.category) {
+    return {
+      category: value.category,
+      discoveredBy: value.discoveredBy || "",
+      discoveredByUuid: value.discoveredByUuid || null
+    };
+  }
+  if (typeof value === "string") return { category: value, discoveredBy: "", discoveredByUuid: null };
+  return { category: "normal", discoveredBy: "", discoveredByUuid: null };
 }
 
-/** Normalize conditions store to { [id]: { discoveredBy } }. */
+/** Normalize conditions store to { [id]: { discoveredBy, discoveredByUuid } }. */
 function normalizeConditions(raw) {
   if (!raw) return {};
   if (Array.isArray(raw)) {
     const out = {};
-    for (const id of raw) out[id] = { discoveredBy: "" };
+    for (const id of raw) out[id] = { discoveredBy: "", discoveredByUuid: null };
     return out;
   }
   return raw;
+}
+
+/**
+ * Resolve a discoverer name for the current viewer.
+ * Integrates with Hide NPC Names (game.hnn.getReplacementInfo) when that module is active.
+ */
+function resolveDiscovererDisplayName(storedName, actorUuid) {
+  const fallback = storedName || "";
+
+  let actor = null;
+  if (actorUuid) {
+    try {
+      if (typeof fromUuidSync === "function") {
+        const doc = fromUuidSync(actorUuid);
+        if (doc instanceof Actor) actor = doc;
+        else if (doc?.actor instanceof Actor) actor = doc.actor;
+      }
+    } catch (_) { /* ignore */ }
+
+    if (!actor && typeof actorUuid === "string") {
+      if (actorUuid.startsWith("Actor.")) {
+        actor = game.actors.get(actorUuid.slice(6)) ?? null;
+      } else {
+        const parts = actorUuid.split(".");
+        const idx = parts.lastIndexOf("Actor");
+        const actorId = idx >= 0 ? parts[idx + 1] : null;
+        if (actorId) {
+          actor = game.actors.get(actorId)
+            ?? canvas?.tokens?.placeables?.find(t => t.actor?.id === actorId)?.actor
+            ?? null;
+        }
+      }
+    }
+  }
+
+  if (!actor && fallback) {
+    actor = game.actors?.find(a => a.name === fallback)
+      ?? canvas?.tokens?.placeables?.find(t =>
+        t.name === fallback || t.document?.name === fallback || t.actor?.name === fallback
+      )?.actor
+      ?? null;
+  }
+
+  // Hide NPC Names integration (game.hnn.getReplacementInfo)
+  if (actor && game.modules.get("hide-npc-names")?.active && game.hnn?.getReplacementInfo) {
+    try {
+      return game.hnn.getReplacementInfo(actor, fallback || actor.name).displayName || fallback;
+    } catch (_) {
+      return fallback;
+    }
+  }
+
+  return fallback;
 }
 
 function damageLabel(type) {
@@ -170,8 +229,9 @@ function conditionLabel(id) {
 
 function iconRow(entries, cssClass) {
   return entries.map(e => {
-    const tip = e.discoveredBy
-      ? `${e.label} | ${game.i18n.format("WEAKNESS-DISCOVERY.DiscoveredBy", { name: e.discoveredBy })}`
+    const by = resolveDiscovererDisplayName(e.discoveredBy, e.discoveredByUuid);
+    const tip = by
+      ? `${e.label} | ${game.i18n.format("WEAKNESS-DISCOVERY.DiscoveredBy", { name: by })}`
       : e.label;
     return `<img class="wd-icon ${cssClass}" src="${escapeHtml(e.icon)}" alt="${escapeHtml(e.label)}" data-wd-tip="${escapeHtml(tip)}">`;
   }).join("");
@@ -194,13 +254,14 @@ function buildTooltipHtml(discoveries) {
   const vulnerabilities = [];
 
   for (const [type, raw] of Object.entries(d.damage ?? {})) {
-    const { category, discoveredBy } = normalizeDamageEntry(raw);
+    const { category, discoveredBy, discoveredByUuid } = normalizeDamageEntry(raw);
     if (!isDamageCategoryEnabled(category)) continue;
     const entry = {
       type,
       label: damageLabel(type),
       icon: `modules/${MODULE_ID}/images/${type}.webp`,
-      discoveredBy: discoveredBy || ""
+      discoveredBy: discoveredBy || "",
+      discoveredByUuid: discoveredByUuid || null
     };
     switch (category) {
       case "immunity":      immunities.push(entry); break;
@@ -215,7 +276,8 @@ function buildTooltipHtml(discoveries) {
         id,
         label: conditionLabel(id),
         icon: CONDITION_ICONS[id] ?? CORE_CONDITION_FALLBACK[id] ?? "icons/svg/aura.svg",
-        discoveredBy: meta?.discoveredBy || ""
+        discoveredBy: meta?.discoveredBy || "",
+        discoveredByUuid: meta?.discoveredByUuid || null
       }))
     : [];
 
@@ -289,13 +351,30 @@ function getActorKey(actor) {
   return toFlagKey(actor?.uuid ?? null);
 }
 
-/** Best-effort name of the token/character that caused the discovery. */
-function currentDiscovererName(hint) {
-  if (hint) return hint;
+/**
+ * Best-effort identity of the token/character that caused the discovery.
+ * Returns { name, actorUuid } so Hide NPC Names can resolve the display name later.
+ */
+function currentDiscoverer(hintName, hintActor = null) {
   const controlled = canvas?.tokens?.controlled?.[0];
-  if (controlled?.name) return controlled.name;
-  if (game.user?.character?.name) return game.user.character.name;
-  return game.user?.name ?? "";
+  const actor = hintActor
+    ?? controlled?.actor
+    ?? game.user?.character
+    ?? null;
+  const name = hintName
+    || controlled?.name
+    || actor?.name
+    || game.user?.name
+    || "";
+  return {
+    name,
+    actorUuid: actor?.uuid ?? null
+  };
+}
+
+/** @deprecated path helper — prefer currentDiscoverer */
+function currentDiscovererName(hint) {
+  return currentDiscoverer(hint).name;
 }
 
 /** Run discovery writes one at a time so concurrent hooks can't all think they're first. */
@@ -330,7 +409,8 @@ function previewNewDiscoveries(payload) {
 
   if (payload.damage?.type) {
     const { type, category } = payload.damage;
-    if (!entry.damage?.[type] && isDamageCategoryEnabled(category)) {
+    // Still preview for recording; flash visibility is filtered in showDiscoveryFlashes
+    if (!entry.damage?.[type]) {
       isNew.push({
         kind: "damage",
         id: type,
@@ -341,7 +421,7 @@ function previewNewDiscoveries(payload) {
     }
   }
 
-  if (payload.condition && TRACKED_CONDITIONS.includes(payload.condition) && isConditionDiscoveryEnabled()) {
+  if (payload.condition && TRACKED_CONDITIONS.includes(payload.condition)) {
     const id = payload.condition;
     if (!conditions[id]) {
       isNew.push({
@@ -385,39 +465,37 @@ async function applyDiscoveryNow(payload) {
   if (Array.isArray(entry.conditions)) entry.conditions = normalizeConditions(entry.conditions);
 
   const discoveredBy = payload.discoveredBy || "";
+  const discoveredByUuid = payload.discoveredByUuid || null;
   const isNew = [];
   let changed = false;
 
   if (payload.damage?.type) {
     const { type, category } = payload.damage;
-    if (!isDamageCategoryEnabled(category)) {
-      wdLog("applyDiscovery: category disabled", category);
-    } else {
-      const prev = normalizeDamageEntry(entry.damage[type]);
-      if (prev.category !== category || !entry.damage[type]) {
-        const firstTime = !entry.damage[type];
-        entry.damage[type] = {
-          category,
-          discoveredBy: firstTime ? discoveredBy : (prev.discoveredBy || discoveredBy)
-        };
-        changed = true;
-        if (firstTime) {
-          isNew.push({
-            kind: "damage",
-            id: type,
-            label: damageLabel(type),
-            icon: `modules/${MODULE_ID}/images/${type}.webp`,
-            category
-          });
-        }
+    const prev = normalizeDamageEntry(entry.damage[type]);
+    if (prev.category !== category || !entry.damage[type]) {
+      const firstTime = !entry.damage[type];
+      entry.damage[type] = {
+        category,
+        discoveredBy: firstTime ? discoveredBy : (prev.discoveredBy || discoveredBy),
+        discoveredByUuid: firstTime ? discoveredByUuid : (prev.discoveredByUuid || discoveredByUuid)
+      };
+      changed = true;
+      if (firstTime) {
+        isNew.push({
+          kind: "damage",
+          id: type,
+          label: damageLabel(type),
+          icon: `modules/${MODULE_ID}/images/${type}.webp`,
+          category
+        });
       }
     }
   }
 
-  if (payload.condition && TRACKED_CONDITIONS.includes(payload.condition) && isConditionDiscoveryEnabled()) {
+  if (payload.condition && TRACKED_CONDITIONS.includes(payload.condition)) {
     const id = payload.condition;
     if (!entry.conditions[id]) {
-      entry.conditions[id] = { discoveredBy };
+      entry.conditions[id] = { discoveredBy, discoveredByUuid };
       changed = true;
       isNew.push({
         kind: "condition",
@@ -473,7 +551,10 @@ function endPending(id, delayMs = 2500) {
  */
 async function discoverDamage(actor, damageType, category, context = {}) {
   if (!game.combat || !actor || !damageType) return;
-  if (!isDamageCategoryEnabled(category)) return;
+  if (isFriendlyDiscoveryDisabled() && isFriendlyCreature(actor, context.token ?? null)) {
+    wdLog("skip discoverDamage: friendly creature", actor.name);
+    return;
+  }
   const key = getActorKey(actor);
   if (!key) return;
 
@@ -486,10 +567,12 @@ async function discoverDamage(actor, damageType, category, context = {}) {
   if (!beginPending(pendId)) return;
 
   try {
+    const who = currentDiscoverer(context.discoveredBy, context.discoveredByActor);
     await applyDiscovery({
       actorUuid: key,
       targetTokenId: context.targetTokenId ?? null,
-      discoveredBy: currentDiscovererName(context.discoveredBy),
+      discoveredBy: who.name,
+      discoveredByUuid: context.discoveredByUuid ?? who.actorUuid,
       requestingUserId: game.user.id,
       damage: { type: damageType, category }
     });
@@ -503,7 +586,10 @@ async function discoverDamage(actor, damageType, category, context = {}) {
  */
 async function discoverConditionImmunity(actor, conditionId, context = {}) {
   if (!game.combat || !actor || !conditionId) return;
-  if (!isConditionDiscoveryEnabled()) return;
+  if (isFriendlyDiscoveryDisabled() && isFriendlyCreature(actor, context.token ?? null)) {
+    wdLog("skip discoverConditionImmunity: friendly creature", actor.name);
+    return;
+  }
   if (!TRACKED_CONDITIONS.includes(conditionId)) return;
 
   const key = getActorKey(actor);
@@ -516,10 +602,12 @@ async function discoverConditionImmunity(actor, conditionId, context = {}) {
   if (!beginPending(pendId)) return;
 
   try {
+    const who = currentDiscoverer(context.discoveredBy, context.discoveredByActor);
     await applyDiscovery({
       actorUuid: key,
       targetTokenId: context.targetTokenId ?? null,
-      discoveredBy: currentDiscovererName(context.discoveredBy),
+      discoveredBy: who.name,
+      discoveredByUuid: context.discoveredByUuid ?? who.actorUuid,
       requestingUserId: game.user.id,
       condition: conditionId
     });
@@ -809,6 +897,12 @@ async function processFlashQueue() {
 function showDiscoveryFlashes(payload) {
   if (!payload?.items?.length || !canvas?.stage) return;
   for (const item of payload.items) {
+    // Client visibility filters — discoveries still exist for others
+    if (item.kind === "condition") {
+      if (!isConditionVisible()) continue;
+    } else if (item.category && !isDamageCategoryVisible(item.category)) {
+      continue;
+    }
     const key = flashDedupeKey(payload, item);
     if (recentFlashKeys.has(key)) continue;
     // Also skip if already waiting in the queue
@@ -836,10 +930,11 @@ Hooks.once("init", () => {
     default: false
   });
 
+  // Client-side visibility (each player chooses what they see; discoveries still happen for everyone)
   game.settings.register(MODULE_ID, "disableImmunity", {
     name: "Disable Damage Type Immunity Discovery",
-    hint: "Do not discover or show damage immunities.",
-    scope: "world",
+    hint: "Hide immunity discoveries and flashes for you only. Other players are unaffected, and discoveries are still recorded.",
+    scope: "client",
     config: true,
     type: Boolean,
     default: false
@@ -847,8 +942,8 @@ Hooks.once("init", () => {
 
   game.settings.register(MODULE_ID, "disableResistance", {
     name: "Disable Damage Type Resistance Discovery",
-    hint: "Do not discover or show damage resistances.",
-    scope: "world",
+    hint: "Hide resistance discoveries and flashes for you only. Other players are unaffected, and discoveries are still recorded.",
+    scope: "client",
     config: true,
     type: Boolean,
     default: false
@@ -856,8 +951,8 @@ Hooks.once("init", () => {
 
   game.settings.register(MODULE_ID, "disableNormal", {
     name: "Disable Damage Type Normal Discovery",
-    hint: "Do not discover or show normal (neither resisted nor vulnerable) damage types.",
-    scope: "world",
+    hint: "Hide normal damage-type discoveries and flashes for you only. Other players are unaffected, and discoveries are still recorded.",
+    scope: "client",
     config: true,
     type: Boolean,
     default: false
@@ -865,8 +960,8 @@ Hooks.once("init", () => {
 
   game.settings.register(MODULE_ID, "disableVulnerability", {
     name: "Disable Damage Type Vulnerability Discovery",
-    hint: "Do not discover or show damage vulnerabilities.",
-    scope: "world",
+    hint: "Hide vulnerability discoveries and flashes for you only. Other players are unaffected, and discoveries are still recorded.",
+    scope: "client",
     config: true,
     type: Boolean,
     default: false
@@ -874,16 +969,27 @@ Hooks.once("init", () => {
 
   game.settings.register(MODULE_ID, "disableConditionImmunity", {
     name: "Disable Condition Immunity Discovery",
-    hint: "Do not discover or show condition immunities.",
+    hint: "Hide condition-immunity discoveries and flashes for you only. Other players are unaffected, and discoveries are still recorded.",
+    scope: "client",
+    config: true,
+    type: Boolean,
+    default: false
+  });
+
+  // GM-only: skip recording discoveries on Friendly creatures
+  game.settings.register(MODULE_ID, "disableFriendlyDiscoveries", {
+    name: "Disable discoveries of Friendly creatures",
+    hint: "When enabled, damaging or applying conditions to Friendly creatures does not record discoveries for anyone.",
     scope: "world",
     config: true,
+    restricted: true,
     type: Boolean,
     default: false
   });
 });
 
-/** Whether a damage category may be discovered / shown. */
-function isDamageCategoryEnabled(category) {
+/** Client preference: whether this user wants to see a damage category. */
+function isDamageCategoryVisible(category) {
   const key = {
     immunity: "disableImmunity",
     resistance: "disableResistance",
@@ -898,12 +1004,41 @@ function isDamageCategoryEnabled(category) {
   }
 }
 
-function isConditionDiscoveryEnabled() {
+/** Client preference: whether this user wants to see condition immunities. */
+function isConditionVisible() {
   try {
     return !game.settings.get(MODULE_ID, "disableConditionImmunity");
   } catch (_) {
     return true;
   }
+}
+
+/** World (GM) setting: skip recording discoveries on Friendly creatures. */
+function isFriendlyDiscoveryDisabled() {
+  try {
+    return !!game.settings.get(MODULE_ID, "disableFriendlyDiscoveries");
+  } catch (_) {
+    return false;
+  }
+}
+
+/** Token/actor disposition is Friendly. */
+function isFriendlyCreature(actor, token = null) {
+  if (!actor) return false;
+  const disposition = token?.document?.disposition
+    ?? token?.disposition
+    ?? actor?.token?.disposition
+    ?? actor?.prototypeToken?.disposition
+    ?? CONST.TOKEN_DISPOSITIONS.HOSTILE;
+  return disposition === CONST.TOKEN_DISPOSITIONS.FRIENDLY;
+}
+
+/** Back-compat aliases used in display paths */
+function isDamageCategoryEnabled(category) {
+  return isDamageCategoryVisible(category);
+}
+function isConditionDiscoveryEnabled() {
+  return isConditionVisible();
 }
 
 Hooks.once("ready", () => {
@@ -1024,9 +1159,12 @@ function discoverTypesForActor(actor, types, sourceLabel, context = {}) {
 function contextForActor(actor) {
   const token = actor?.getActiveTokens?.(true)?.[0]
     ?? canvas?.tokens?.placeables?.find(t => t.actor?.id === actor?.id);
+  const who = currentDiscoverer();
   return {
+    token,
     targetTokenId: token?.id ?? null,
-    discoveredBy: currentDiscovererName()
+    discoveredBy: who.name,
+    discoveredByUuid: who.actorUuid
   };
 }
 
@@ -1069,14 +1207,20 @@ function midiContext(tokenOrDoc, extra) {
   const sourceToken = extra?.workflow?.token
     ?? extra?.workflow?.tokenDocument?.object
     ?? extra?.item?.actor?.getActiveTokens?.()?.[0];
+  const sourceActor = sourceToken?.actor ?? extra?.item?.actor ?? null;
+  const who = currentDiscoverer(
+    sourceToken?.name ?? sourceActor?.name,
+    sourceActor
+  );
   return {
     actor,
     token,
     context: {
+      token,
       targetTokenId: token?.id ?? tokenOrDoc?.id ?? null,
-      discoveredBy: sourceToken?.name
-        ?? extra?.item?.actor?.name
-        ?? currentDiscovererName()
+      discoveredBy: who.name,
+      discoveredByUuid: sourceActor?.uuid ?? who.actorUuid,
+      discoveredByActor: sourceActor
     }
   };
 }
