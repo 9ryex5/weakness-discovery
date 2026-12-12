@@ -1,6 +1,6 @@
 **Learn enemy defenses the way a party would... by hitting them.**
 
-Weakness Discovery tracks what your party has *actually* learned about a creature during combat. Damage types and condition immunities stay hidden until someone tests them. Hover a token to review what the party has uncovered so far.
+Weakness Discovery tracks what your party has actually learned about a creature during combat. Damages and conditions stay hidden until someone tests them.
 
 ---
 ### Usage
