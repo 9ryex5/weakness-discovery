@@ -22,7 +22,7 @@ const DEFAULT_ICON_COLORS = {
   piercing: "#8a8a8a",
   poison: "#3018a8",
   psychic: "#d94390",
-  force: "#2f28e0",
+  force: "#1726eb",
   radiant: "#f5e493",
   thunder: "#4c80d9",
   slashing: "#8a8a8a"
@@ -97,7 +97,7 @@ const CORE_CONDITION_FALLBACK = {
 /* Overlay tooltip (plain HTML, same approach as Sephral's Token Tooltips)    */
 /* -------------------------------------------------------------------------- */
 
-const GAP = 10;
+const GAP = 0;
 const MARGIN = 6;
 
 /** Fixed layer above the canvas that holds the hover tooltip. */
@@ -393,30 +393,153 @@ function getActorKey(actor) {
   return toFlagKey(actor?.uuid ?? null);
 }
 
+/** True when Midi-QOL is active (prefer its hooks for damage discovery). */
+function isMidiActive() {
+  return !!game.modules.get("midi-qol")?.active;
+}
+
 /**
- * Best-effort identity of the token/character that caused the discovery.
- * Returns { name, actorUuid } so Hide NPC Names can resolve the display name later.
+ * Best token name for a Token or TokenDocument.
+ * Prefer the underlying document name / __name (Hide NPC Names) when present.
  */
-function currentDiscoverer(hintName, hintActor = null) {
-  const controlled = canvas?.tokens?.controlled?.[0];
-  const actor = hintActor
-    ?? controlled?.actor
-    ?? game.user?.character
-    ?? null;
-  const name = hintName
-    || controlled?.name
-    || actor?.name
-    || game.user?.name
-    || "";
-  return {
-    name,
-    actorUuid: actor?.uuid ?? null
-  };
+function resolveTokenName(t) {
+  if (!t) return null;
+  // Placeable → document
+  const doc = t.document ?? (t.actor !== undefined && t.parent ? t : null) ?? t;
+  // Hide NPC Names keeps the real name on __name
+  const raw = doc?.__name || t.__name || doc?.name || t.name;
+  return raw && String(raw).trim() ? String(raw).trim() : null;
+}
+
+/** Normalize anything token-like into a placeable or document. */
+function coerceToken(ref) {
+  if (!ref) return null;
+  // Placeable Token
+  if (ref.document && ref.actor !== undefined) return ref;
+  // TokenDocument with object
+  if (ref.object) return ref.object;
+  // TokenDocument on canvas
+  if (ref.id && ref.actor !== undefined && canvas?.tokens?.get) {
+    return canvas.tokens.get(ref.id) ?? ref;
+  }
+  // UUID string
+  if (typeof ref === "string") {
+    try {
+      if (typeof fromUuidSync === "function") {
+        const doc = fromUuidSync(ref);
+        if (doc?.object) return doc.object;
+        if (doc instanceof TokenDocument) return canvas.tokens.get(doc.id) ?? doc;
+        if (doc instanceof Actor) {
+          return doc.getActiveTokens?.(true)?.[0]
+            ?? canvas?.tokens?.placeables?.find(t => t.actor?.id === doc.id)
+            ?? null;
+        }
+      }
+    } catch (_) { /* ignore */ }
+  }
+  return ref;
+}
+
+/**
+ * Infer the attacking token/actor from dnd5e damage options / chat message speaker.
+ */
+function sourceFromDamageOptions(options = {}) {
+  const msg = options?.originatingMessage
+    ?? options?.message
+    ?? (options?.midi?.messageId ? game.messages.get(options.midi.messageId) : null);
+
+  const speaker = msg?.speaker ?? options?.speaker ?? null;
+  if (speaker?.token) {
+    const scene = (speaker.scene && game.scenes.get(speaker.scene)) || canvas.scene;
+    const td = scene?.tokens?.get(speaker.token);
+    if (td) {
+      return {
+        token: td.object ?? td,
+        actor: td.actor ?? (speaker.actor ? game.actors.get(speaker.actor) : null)
+      };
+    }
+  }
+  if (speaker?.actor) {
+    const actor = game.actors.get(speaker.actor);
+    if (actor) {
+      const token = actor.getActiveTokens?.(true)?.[0]
+        ?? canvas?.tokens?.placeables?.find(t => t.actor?.id === actor.id);
+      return { token: token ?? null, actor };
+    }
+  }
+
+  // dnd5e activity / item origin
+  const origin = options?.origin ?? options?.dnd5e?.origin ?? null;
+  if (typeof origin === "string" && origin.includes("Actor.")) {
+    try {
+      const doc = typeof fromUuidSync === "function" ? fromUuidSync(origin) : null;
+      const actor = doc instanceof Actor ? doc : doc?.actor ?? null;
+      if (actor) {
+        const token = actor.getActiveTokens?.(true)?.[0]
+          ?? canvas?.tokens?.placeables?.find(t => t.actor?.id === actor.id);
+        return { token: token ?? null, actor };
+      }
+    } catch (_) { /* ignore */ }
+  }
+
+  return { token: null, actor: null };
+}
+
+/**
+ * Identity of who caused a discovery for display ("by …").
+ * Prefer the **token name**, then the player name, then "???".
+ */
+function currentDiscoverer(opts = {}) {
+  // Back-compat: currentDiscoverer(nameHint, actor)
+  if (typeof opts === "string" || opts instanceof Actor) {
+    const nameHint = typeof opts === "string" ? opts : null;
+    const actor = opts instanceof Actor ? opts : arguments[1] ?? null;
+    return currentDiscoverer({ nameHint, actor });
+  }
+
+  let { token = null, actor = null, nameHint = null } = opts;
+  token = coerceToken(token);
+
+  // 1) Explicit source token
+  let tokenName = resolveTokenName(token);
+  let sourceActor = token?.actor ?? actor ?? null;
+
+  // 2) Controlled token (only when we still don't know the attacker)
+  if (!tokenName) {
+    const controlled = canvas?.tokens?.controlled?.[0];
+    tokenName = resolveTokenName(controlled);
+    if (controlled?.actor) sourceActor = sourceActor ?? controlled.actor;
+  }
+
+  // 3) An active token for the source actor
+  if (!tokenName && sourceActor) {
+    const active = sourceActor.getActiveTokens?.(true)?.[0]
+      ?? canvas?.tokens?.placeables?.find(t => t.actor?.id === sourceActor.id);
+    tokenName = resolveTokenName(active);
+  }
+
+  // 4) Optional name hint only if it does not look like a bare user account
+  //    (hints that match the player name are treated as last-resort, not token names)
+  if (tokenName) {
+    return { name: tokenName, actorUuid: sourceActor?.uuid ?? null };
+  }
+
+  if (nameHint && nameHint !== game.user?.name) {
+    return { name: nameHint, actorUuid: sourceActor?.uuid ?? null };
+  }
+
+  // 5) Player name
+  if (game.user?.name) {
+    return { name: game.user.name, actorUuid: sourceActor?.uuid ?? game.user.character?.uuid ?? null };
+  }
+
+  // 6) Last resort
+  return { name: "???", actorUuid: sourceActor?.uuid ?? null };
 }
 
 /** @deprecated path helper — prefer currentDiscoverer */
 function currentDiscovererName(hint) {
-  return currentDiscoverer(hint).name;
+  return currentDiscoverer({ nameHint: hint }).name;
 }
 
 /** Run discovery writes one at a time so concurrent hooks can't all think they're first. */
@@ -511,11 +634,14 @@ async function applyDiscoveryNow(payload) {
   const isNew = [];
   let changed = false;
 
+  // True if `name` looks like a Foundry user name rather than a token
+  const isUserName = (name) => !!name && [...game.users].some(u => u.name === name);
+
   if (payload.damage?.type) {
     const { type, category } = payload.damage;
     const prev = normalizeDamageEntry(entry.damage[type]);
-    if (prev.category !== category || !entry.damage[type]) {
-      const firstTime = !entry.damage[type];
+    const firstTime = !entry.damage[type];
+    if (firstTime || prev.category !== category) {
       entry.damage[type] = {
         category,
         discoveredBy: firstTime ? discoveredBy : (prev.discoveredBy || discoveredBy),
@@ -531,6 +657,15 @@ async function applyDiscoveryNow(payload) {
           category
         });
       }
+    } else if (discoveredBy && isUserName(prev.discoveredBy) && !isUserName(discoveredBy)) {
+      // Upgrade a player-name stamp with the real token name (no new flash)
+      entry.damage[type] = {
+        ...prev,
+        category: prev.category,
+        discoveredBy,
+        discoveredByUuid: discoveredByUuid || prev.discoveredByUuid
+      };
+      changed = true;
     }
   }
 
@@ -546,6 +681,12 @@ async function applyDiscoveryNow(payload) {
         category: "immunity",
         icon: CONDITION_ICONS[id] ?? CORE_CONDITION_FALLBACK[id] ?? "icons/svg/aura.svg"
       });
+    } else if (discoveredBy && isUserName(entry.conditions[id].discoveredBy) && !isUserName(discoveredBy)) {
+      entry.conditions[id] = {
+        discoveredBy,
+        discoveredByUuid: discoveredByUuid || entry.conditions[id].discoveredByUuid
+      };
+      changed = true;
     }
   }
 
@@ -609,7 +750,11 @@ async function discoverDamage(actor, damageType, category, context = {}) {
   if (!beginPending(pendId)) return;
 
   try {
-    const who = currentDiscoverer(context.discoveredBy, context.discoveredByActor);
+    const who = currentDiscoverer({
+      token: context.sourceToken ?? null,
+      actor: context.discoveredByActor ?? null,
+      nameHint: context.discoveredBy ?? null
+    });
     await applyDiscovery({
       actorUuid: key,
       targetTokenId: context.targetTokenId ?? null,
@@ -644,7 +789,11 @@ async function discoverConditionImmunity(actor, conditionId, context = {}) {
   if (!beginPending(pendId)) return;
 
   try {
-    const who = currentDiscoverer(context.discoveredBy, context.discoveredByActor);
+    const who = currentDiscoverer({
+      token: context.sourceToken ?? null,
+      actor: context.discoveredByActor ?? null,
+      nameHint: context.discoveredBy ?? null
+    });
     await applyDiscovery({
       actorUuid: key,
       targetTokenId: context.targetTokenId ?? null,
@@ -1326,109 +1475,110 @@ function discoverTypesForActor(actor, types, sourceLabel, context = {}) {
  * Stock dnd5e: after damage is applied.
  * Signature varies by version: (actor, amount, options) or (actor, damages, options).
  */
-function contextForActor(actor) {
-  const token = actor?.getActiveTokens?.(true)?.[0]
+/**
+ * Build discovery context for stock dnd5e damage hooks.
+ * `actor` is the *target*. Attacker comes from options/speaker, then selection.
+ */
+function contextForActor(actor, options = {}) {
+  const targetToken = actor?.getActiveTokens?.(true)?.[0]
     ?? canvas?.tokens?.placeables?.find(t => t.actor?.id === actor?.id);
-  const who = currentDiscoverer();
+
+  const fromOptions = sourceFromDamageOptions(options);
+  const sourceToken = fromOptions.token
+    ?? canvas?.tokens?.controlled?.[0]
+    ?? null;
+  const sourceActor = fromOptions.actor
+    ?? sourceToken?.actor
+    ?? game.user?.character
+    ?? null;
+
+  const who = currentDiscoverer({ token: sourceToken, actor: sourceActor });
   return {
-    token,
-    targetTokenId: token?.id ?? null,
+    token: targetToken,
+    targetTokenId: targetToken?.id ?? null,
+    sourceToken,
     discoveredBy: who.name,
-    discoveredByUuid: who.actorUuid
+    discoveredByUuid: who.actorUuid,
+    discoveredByActor: sourceActor
   };
 }
 
+/**
+ * Resolve attacker from a Midi workflow. Midi always sets workflow.token from the
+ * chat speaker / attacking token — do not fall back to "controlled" here.
+ */
+function attackerFromMidi(extra = {}) {
+  const workflow = extra.workflow;
+  const sourceToken = coerceToken(
+    workflow?.token
+    ?? workflow?.tokenDocument
+    ?? extra?.item?.actor?.getActiveTokens?.(true)?.[0]
+  );
+  const sourceActor = sourceToken?.actor ?? workflow?.actor ?? extra?.item?.actor ?? null;
+  const who = currentDiscoverer({ token: sourceToken, actor: sourceActor });
+  return { sourceToken, sourceActor, who };
+}
+
+/**
+ * One discovery pass for a target actor + damage types + attacker context.
+ */
+function discoverDamageFromAttack(targetActor, types, context, label) {
+  if (!targetActor || !types?.size) return;
+  wdLog(`discover (${label})`, targetActor.name, [...types], "by", context.discoveredBy);
+  for (const type of types) {
+    discoverDamage(targetActor, type, getDamageCategory(targetActor, type), context);
+  }
+}
+
+/* ---- Without Midi: stock dnd5e ---- */
 Hooks.on("dnd5e.applyDamage", (actor, second, options) => {
-  wdLog("hook dnd5e.applyDamage", {
-    actor: actor?.name,
-    secondType: Array.isArray(second) ? "array" : typeof second,
-    second,
-    options
-  });
-  const types = extractDamageTypes(
-    second,
-    options,
-    options?.damages,
-    options?.originatingMessage?.rolls
-  );
-  discoverTypesForActor(actor, types, "dnd5e.applyDamage", contextForActor(actor));
+  if (isMidiActive()) return;
+  const types = extractDamageTypes(second, options, options?.damages, options?.originatingMessage?.rolls);
+  discoverDamageFromAttack(actor, types, contextForActor(actor, options), "dnd5e.applyDamage");
 });
 
-/**
- * Stock dnd5e: during damage calculation (still fires on full immunity / 0 damage).
- */
 Hooks.on("dnd5e.calculateDamage", (actor, damages, options) => {
-  wdLog("hook dnd5e.calculateDamage", {
-    actor: actor?.name,
-    damages,
-    optionsKeys: options ? Object.keys(options) : null
-  });
+  if (isMidiActive()) return;
+  // Catches full immunity (0 damage) when applyDamage may not run
   const types = extractDamageTypes(damages, options);
-  discoverTypesForActor(actor, types, "dnd5e.calculateDamage", contextForActor(actor));
+  discoverDamageFromAttack(actor, types, contextForActor(actor, options), "dnd5e.calculateDamage");
 });
 
-/**
- * Midi-QOL: damage is about to be applied to a target.
- * Args: token, { item, workflow, damageItem }
- */
-function midiContext(tokenOrDoc, extra) {
-  const token = tokenOrDoc?.document ? tokenOrDoc : tokenOrDoc?.object ?? tokenOrDoc;
-  const actor = token?.actor ?? tokenOrDoc?.actor;
-  const sourceToken = extra?.workflow?.token
-    ?? extra?.workflow?.tokenDocument?.object
-    ?? extra?.item?.actor?.getActiveTokens?.()?.[0];
-  const sourceActor = sourceToken?.actor ?? extra?.item?.actor ?? null;
-  const who = currentDiscoverer(
-    sourceToken?.name ?? sourceActor?.name,
-    sourceActor
-  );
-  return {
-    actor,
-    token,
-    context: {
-      token,
-      targetTokenId: token?.id ?? tokenOrDoc?.id ?? null,
-      discoveredBy: who.name,
-      discoveredByUuid: sourceActor?.uuid ?? who.actorUuid,
-      discoveredByActor: sourceActor
-    }
-  };
-}
-
+/* ---- With Midi: only hooks that carry workflow.token (the attacker) ---- */
 Hooks.on("midi-qol.preTargetDamageApplication", (tokenOrDoc, extra) => {
-  const { actor, context } = midiContext(tokenOrDoc, extra);
-  wdLog("hook midi-qol.preTargetDamageApplication", {
-    actor: actor?.name,
-    extraKeys: extra ? Object.keys(extra) : null,
-    damageItem: extra?.damageItem,
-    ditem: extra?.ditem
-  });
+  if (!isMidiActive()) return;
+  const target = coerceToken(tokenOrDoc);
+  const actor = target?.actor ?? tokenOrDoc?.actor;
+  const { sourceToken, sourceActor, who } = attackerFromMidi(extra);
   const types = extractDamageTypes(extra?.damageItem, extra?.ditem, extra?.workflow?.damageList);
-  discoverTypesForActor(actor, types, "midi-qol.preTargetDamageApplication", context);
+  discoverDamageFromAttack(actor, types, {
+    token: target,
+    sourceToken,
+    targetTokenId: target?.id ?? tokenOrDoc?.id ?? null,
+    discoveredBy: who.name,
+    discoveredByUuid: sourceActor?.uuid ?? who.actorUuid,
+    discoveredByActor: sourceActor
+  }, "midi-qol.preTargetDamageApplication");
 });
 
-/**
- * Midi-QOL: target was damaged.
- * Args: token, { item, workflow, damageItem, ditem }
- */
 Hooks.on("midi-qol.isDamaged", (tokenOrDoc, extra) => {
-  const { actor, context } = midiContext(tokenOrDoc, extra);
-  wdLog("hook midi-qol.isDamaged", {
-    actor: actor?.name,
-    extraKeys: extra ? Object.keys(extra) : null,
-    damageItem: extra?.damageItem,
-    ditem: extra?.ditem
-  });
+  if (!isMidiActive()) return;
+  const target = coerceToken(tokenOrDoc);
+  const actor = target?.actor ?? tokenOrDoc?.actor;
+  const { sourceToken, sourceActor, who } = attackerFromMidi(extra);
   const types = extractDamageTypes(extra?.damageItem, extra?.ditem, extra?.workflow?.damageList);
-  discoverTypesForActor(actor, types, "midi-qol.isDamaged", context);
+  discoverDamageFromAttack(actor, types, {
+    token: target,
+    sourceToken,
+    targetTokenId: target?.id ?? tokenOrDoc?.id ?? null,
+    discoveredBy: who.name,
+    discoveredByUuid: sourceActor?.uuid ?? who.actorUuid,
+    discoveredByActor: sourceActor
+  }, "midi-qol.isDamaged");
 });
 
-/** Midi's own wrappers around the dnd5e calculate hooks */
-Hooks.on("midi-qol.dnd5eCalculateDamage", (actor, damages, options) => {
-  wdLog("hook midi-qol.dnd5eCalculateDamage", { actor: actor?.name, damages });
-  const types = extractDamageTypes(damages, options);
-  discoverTypesForActor(actor, types, "midi-qol.dnd5eCalculateDamage");
-});
+// Intentionally NOT hooking midi-qol.dnd5eCalculateDamage — it runs before workflow
+// attacker is reliable and was writing the player name into the combat flag first.
 
 /**
  * Detect condition immunity when an effect/status would be applied but the
