@@ -18,11 +18,11 @@ const DEFAULT_ICON_COLORS = {
   cold: "#36d0ff",
   fire: "#ff6536",
   lightning: "#ffe136",
-  necrotic: "#454545",
+  necrotic: "#7a8f7a",
   piercing: "#8a8a8a",
-  poison: "#3018a8",
+  poison: "#7a52e0",
   psychic: "#d94390",
-  force: "#1726eb",
+  force: "#5b6bff",
   radiant: "#f5e493",
   thunder: "#4c80d9",
   slashing: "#8a8a8a"
@@ -1124,16 +1124,6 @@ Hooks.once("init", () => {
     `modules/${MODULE_ID}/templates/icon-colors.hbs`
   ]).catch(() => {});
 
-  game.settings.register(MODULE_ID, "debug", {
-    name: "Debug logging",
-    hint: "Write discovery diagnostics to the browser console (F12).",
-    scope: "world",
-    config: true,
-    restricted: true,
-    type: Boolean,
-    default: false
-  });
-
   // Client-side visibility (each player chooses what they see; discoveries still happen for everyone)
   game.settings.register(MODULE_ID, "disableImmunity", {
     name: "Disable Damage Type Immunity Discovery",
@@ -1208,6 +1198,17 @@ Hooks.once("init", () => {
     icon: "fas fa-palette",
     restricted: true,
     type: IconColorsConfig
+  });
+
+  // Last in the list
+  game.settings.register(MODULE_ID, "debug", {
+    name: "Debug logging",
+    hint: "Write discovery diagnostics to the browser console (F12).",
+    scope: "world",
+    config: true,
+    restricted: true,
+    type: Boolean,
+    default: false
   });
 });
 
