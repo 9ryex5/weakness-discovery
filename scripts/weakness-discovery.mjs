@@ -562,7 +562,7 @@ function applyDiscovery(payload) {
  * Returns whether something new was written (GM path only).
  */
 /**
- * Build the list of first-time discovery items this payload would add (read-only).
+ * Build flash items for discoveries this payload would newly record or replace.
  */
 function previewNewDiscoveries(payload) {
   if (!payload?.actorUuid) return [];
@@ -574,8 +574,9 @@ function previewNewDiscoveries(payload) {
 
   if (payload.damage?.type) {
     const { type, category } = payload.damage;
-    // Still preview for recording; flash visibility is filtered in showDiscoveryFlashes
-    if (!entry.damage?.[type]) {
+    const prev = entry.damage?.[type] ? normalizeDamageEntry(entry.damage[type]) : null;
+    // Flash on first discovery or when the category is replaced with new information
+    if (!prev || prev.category !== category) {
       isNew.push({
         kind: "damage",
         id: type,
@@ -641,24 +642,26 @@ async function applyDiscoveryNow(payload) {
     const { type, category } = payload.damage;
     const prev = normalizeDamageEntry(entry.damage[type]);
     const firstTime = !entry.damage[type];
-    if (firstTime || prev.category !== category) {
+    const categoryChanged = !firstTime && prev.category !== category;
+    // Always replace when the observed category differs (bypasses, changing resistances, etc.)
+    if (firstTime || categoryChanged) {
       entry.damage[type] = {
         category,
-        discoveredBy: firstTime ? discoveredBy : (prev.discoveredBy || discoveredBy),
-        discoveredByUuid: firstTime ? discoveredByUuid : (prev.discoveredByUuid || discoveredByUuid)
+        // New information (first or replacement) credits the current discoverer
+        discoveredBy: discoveredBy || prev.discoveredBy || "",
+        discoveredByUuid: discoveredByUuid || prev.discoveredByUuid || null
       };
       changed = true;
-      if (firstTime) {
-        isNew.push({
-          kind: "damage",
-          id: type,
-          label: damageLabel(type),
-          icon: damageIconPath(type),
-          category
-        });
-      }
+      // Flash for both first-time discoveries and category replacements
+      isNew.push({
+        kind: "damage",
+        id: type,
+        label: damageLabel(type),
+        icon: damageIconPath(type),
+        category
+      });
     } else if (discoveredBy && isUserName(prev.discoveredBy) && !isUserName(discoveredBy)) {
-      // Upgrade a player-name stamp with the real token name (no new flash)
+      // Upgrade a player-name stamp with the real token name (no flash)
       entry.damage[type] = {
         ...prev,
         category: prev.category,
@@ -699,7 +702,7 @@ async function applyDiscoveryNow(payload) {
   await setCombatDiscoveries(all);
   wdLog("applyDiscovery: write done", getCombatDiscoveries()[key]);
 
-  // Broadcast first-time discovery flashes to every client
+  // Broadcast flashes for new discoveries and category replacements
   if (isNew.length) {
     const flashPayload = {
       action: "flash",
@@ -745,6 +748,9 @@ async function discoverDamage(actor, damageType, category, context = {}) {
   const existing = getCombatDiscoveries()[key]?.damage?.[damageType];
   const prev = existing ? normalizeDamageEntry(existing) : null;
   if (prev?.category === category) return;
+
+  // Always accept a different category (including normal from a bypass).
+  // Monsters can change resistances; the most recent observation wins.
 
   const pendId = `dmg:${key}:${damageType}`;
   if (!beginPending(pendId)) return;
@@ -808,9 +814,71 @@ async function discoverConditionImmunity(actor, conditionId, context = {}) {
 }
 
 /**
- * Determine the damage category an actor has for a given type.
+ * value can be Set or Array depending on dnd5e version.
  */
-function getDamageCategory(actor, type) {
+function collectionHas(collection, t) {
+  if (!collection) return false;
+  if (collection instanceof Set) return collection.has(t);
+  if (Array.isArray(collection)) return collection.includes(t);
+  return false;
+}
+
+/**
+ * Normalize a properties bag (Set, Array, object flags, or null) into a Set of strings.
+ */
+function normalizeProperties(props) {
+  if (!props) return new Set();
+  if (props instanceof Set) return props;
+  if (Array.isArray(props)) return new Set(props.filter(p => typeof p === "string"));
+  if (typeof props === "object") {
+    // Item system.properties can be { mgc: true, sil: true } or similar
+    return new Set(
+      Object.entries(props)
+        .filter(([, v]) => v)
+        .map(([k]) => k)
+    );
+  }
+  return new Set();
+}
+
+/**
+ * True when this physical damage is bypassed by the actor's trait bypasses
+ * (e.g. magical / silvered / adamantine weapons vs nonmagical resistance).
+ * Mirrors dnd5e Actor5e.#changeHasEffect bypass logic.
+ */
+function isPhysicalBypassed(actor, type, properties, categoryKey) {
+  const isPhysical = CONFIG.DND5E?.damageTypes?.[type]?.isPhysical === true;
+  if (!isPhysical) return false;
+
+  const props = normalizeProperties(properties);
+  if (!props.size) return false;
+
+  // categoryKey: "di" | "dr" | "dv"
+  const bypasses = actor?.system?.traits?.[categoryKey]?.bypasses;
+  const bypassSet = normalizeProperties(bypasses);
+  if (!bypassSet.size) return false;
+
+  for (const p of props) {
+    if (bypassSet.has(p)) return true;
+  }
+  // Set.intersection exists in modern Foundry / modern JS environments
+  if (typeof bypassSet.intersection === "function") {
+    return bypassSet.intersection(props).size > 0;
+  }
+  return false;
+}
+
+/**
+ * Determine the *effective* damage category for a given type on this hit.
+ * Physical bypasses (magical, silvered, adamantine, etc.) are checked first:
+ * if the incoming damage carries a property listed on the actor's trait bypasses,
+ * resistance / immunity / vulnerability does not apply and we treat it as normal.
+ *
+ * @param {Actor} actor
+ * @param {string} type          Damage type key (e.g. "bludgeoning")
+ * @param {Set|Array|object|null} [properties]  Properties on the damage / weapon
+ */
+function getDamageCategory(actor, type, properties = null) {
   const traits = actor?.system?.traits;
   if (!traits) return "normal";
 
@@ -818,17 +886,18 @@ function getDamageCategory(actor, type) {
   const dr = traits.dr?.value;
   const dv = traits.dv?.value;
 
-  // value can be Set or Array depending on version
-  const has = (collection, t) => {
-    if (!collection) return false;
-    if (collection instanceof Set) return collection.has(t);
-    if (Array.isArray(collection)) return collection.includes(t);
-    return false;
-  };
-
-  if (has(di, type) || has(di, "all")) return "immunity";
-  if (has(dv, type) || has(dv, "all")) return "vulnerability";
-  if (has(dr, type) || has(dr, "all")) return "resistance";
+  // Immunity (respect physical bypasses)
+  if (collectionHas(di, type) || collectionHas(di, "all") || collectionHas(di, "ALL")) {
+    if (!isPhysicalBypassed(actor, type, properties, "di")) return "immunity";
+  }
+  // Vulnerability (respect physical bypasses)
+  if (collectionHas(dv, type) || collectionHas(dv, "all") || collectionHas(dv, "ALL")) {
+    if (!isPhysicalBypassed(actor, type, properties, "dv")) return "vulnerability";
+  }
+  // Resistance (respect physical bypasses)
+  if (collectionHas(dr, type) || collectionHas(dr, "all") || collectionHas(dr, "ALL")) {
+    if (!isPhysicalBypassed(actor, type, properties, "dr")) return "resistance";
+  }
   return "normal";
 }
 
@@ -1017,7 +1086,8 @@ let flashRunning = false;
 const recentFlashKeys = new Set();
 
 function flashDedupeKey(payload, item) {
-  return `${payload?.actorUuid ?? ""}:${item?.kind ?? ""}:${item?.id ?? ""}`;
+  // Include category so a replacement (e.g. resistance → normal) can flash again
+  return `${payload?.actorUuid ?? ""}:${item?.kind ?? ""}:${item?.id ?? ""}:${item?.category ?? ""}`;
 }
 
 function markFlashShown(key) {
@@ -1416,20 +1486,30 @@ function wdLog(...args) {
   }
 }
 
-/** Collect damage type strings from many possible shapes. */
+/**
+ * Collect damage type strings and weapon/damage properties from many possible shapes.
+ * @returns {{ types: Set<string>, properties: Set<string> }}
+ */
 function extractDamageTypes(...sources) {
   const types = new Set();
-    const add = (t) => {
+  const properties = new Set();
+
+  const addType = (t) => {
     if (!t || typeof t !== "string") return;
     const key = t.toLowerCase();
     const known = DAMAGE_TYPES.includes(key) || key in (CONFIG.DND5E?.damageTypes ?? {});
     if (!known || key === "healing" || key === "temphp") return;
     types.add(key);
   };
+
+  const addProps = (props) => {
+    for (const p of normalizeProperties(props)) properties.add(p);
+  };
+
   const walk = (value, depth = 0) => {
     if (value == null || depth > 4) return;
     if (typeof value === "string") {
-      add(value);
+      addType(value);
       return;
     }
     if (Array.isArray(value)) {
@@ -1437,21 +1517,55 @@ function extractDamageTypes(...sources) {
       return;
     }
     if (typeof value === "object") {
-      if (value.type) add(value.type);
-      if (value.damageType) add(value.damageType);
+      if (value.type) addType(value.type);
+      if (value.damageType) addType(value.damageType);
+      // Properties on the damage entry itself (dnd5e / midi)
+      if (value.properties) addProps(value.properties);
+      // Item that caused the damage may carry system.properties
+      if (value.item?.system?.properties) addProps(value.item.system.properties);
+      if (value.ammo?.system?.properties) addProps(value.ammo.system.properties);
       if (value.types) walk(value.types, depth + 1);
       if (value.damageDetail) walk(value.damageDetail, depth + 1);
       if (value.damageList) walk(value.damageList, depth + 1);
       if (value.damages) walk(value.damages, depth + 1);
       // Midi sometimes nests under rawDamageDetail / oldDamageDetail
       if (value.rawDamageDetail) walk(value.rawDamageDetail, depth + 1);
+      // Midi workflow may expose the attacking item
+      if (value.item) walk(value.item, depth + 1);
     }
   };
   for (const s of sources) walk(s);
-  return types;
+  return { types, properties };
 }
 
-function discoverTypesForActor(actor, types, sourceLabel, context = {}) {
+/**
+ * Pull properties from attacker context (weapon / spell item) when damage entries
+ * themselves do not carry them.
+ */
+function propertiesFromContext(context = {}, extraSources = []) {
+  const props = new Set();
+  const add = (p) => {
+    for (const x of normalizeProperties(p)) props.add(x);
+  };
+
+  // Explicit properties already collected from damage payloads
+  for (const s of extraSources) add(s);
+
+  // Attacking item on the source actor / workflow
+  const item = context.item
+    ?? context.sourceItem
+    ?? context.workflow?.item
+    ?? null;
+  if (item?.system?.properties) add(item.system.properties);
+
+  // Spells are always magical in 5e — if the origin is a spell, treat as mgc
+  const itemType = item?.type ?? context.itemType ?? null;
+  if (itemType === "spell") props.add("mgc");
+
+  return props;
+}
+
+function discoverTypesForActor(actor, types, sourceLabel, context = {}, properties = null) {
   if (!game.combat) {
     wdLog(`skip discover (${sourceLabel}): no active combat`);
     return;
@@ -1464,10 +1578,11 @@ function discoverTypesForActor(actor, types, sourceLabel, context = {}) {
     wdLog(`skip discover (${sourceLabel}): no damage types extracted`, { actor: actor.name });
     return;
   }
-  wdLog(`discover (${sourceLabel}) for ${actor.name}:`, [...types]);
+  const props = normalizeProperties(properties);
+  wdLog(`discover (${sourceLabel}) for ${actor.name}:`, [...types], "props", [...props]);
   for (const type of types) {
-    const category = getDamageCategory(actor, type);
-    wdLog(`  → ${type} = ${category}`);
+    const category = getDamageCategory(actor, type, props);
+    wdLog(`  → ${type} = ${category}${props.size ? ` (props: ${[...props].join(",")})` : ""}`);
     discoverDamage(actor, type, category, context);
   }
 }
@@ -1522,27 +1637,41 @@ function attackerFromMidi(extra = {}) {
 
 /**
  * One discovery pass for a target actor + damage types + attacker context.
+ * Properties (magical / silvered / adamantine, etc.) are checked before category
+ * so a bypassed physical resistance is reported as normal damage.
  */
-function discoverDamageFromAttack(targetActor, types, context, label) {
+function discoverDamageFromAttack(targetActor, extracted, context, label) {
+  // Back-compat: accept a bare Set of types
+  const types = extracted?.types ?? extracted;
+  const fromExtract = extracted?.properties ?? null;
   if (!targetActor || !types?.size) return;
-  wdLog(`discover (${label})`, targetActor.name, [...types], "by", context.discoveredBy);
+
+  const props = propertiesFromContext(context, [fromExtract]);
+  wdLog(`discover (${label})`, targetActor.name, [...types], "props", [...props], "by", context.discoveredBy);
   for (const type of types) {
-    discoverDamage(targetActor, type, getDamageCategory(targetActor, type), context);
+    const category = getDamageCategory(targetActor, type, props);
+    wdLog(`  → ${type} = ${category}`);
+    discoverDamage(targetActor, type, category, context);
   }
 }
 
 /* ---- Without Midi: stock dnd5e ---- */
 Hooks.on("dnd5e.applyDamage", (actor, second, options) => {
   if (isMidiActive()) return;
-  const types = extractDamageTypes(second, options, options?.damages, options?.originatingMessage?.rolls);
-  discoverDamageFromAttack(actor, types, contextForActor(actor, options), "dnd5e.applyDamage");
+  const extracted = extractDamageTypes(second, options, options?.damages, options?.originatingMessage?.rolls);
+  const ctx = contextForActor(actor, options);
+  // Prefer item on the options / originating message when present
+  ctx.item = options?.item ?? options?.originatingMessage?.flags?.dnd5e?.item ?? null;
+  discoverDamageFromAttack(actor, extracted, ctx, "dnd5e.applyDamage");
 });
 
 Hooks.on("dnd5e.calculateDamage", (actor, damages, options) => {
   if (isMidiActive()) return;
   // Catches full immunity (0 damage) when applyDamage may not run
-  const types = extractDamageTypes(damages, options);
-  discoverDamageFromAttack(actor, types, contextForActor(actor, options), "dnd5e.calculateDamage");
+  const extracted = extractDamageTypes(damages, options);
+  const ctx = contextForActor(actor, options);
+  ctx.item = options?.item ?? null;
+  discoverDamageFromAttack(actor, extracted, ctx, "dnd5e.calculateDamage");
 });
 
 /* ---- With Midi: only hooks that carry workflow.token (the attacker) ---- */
@@ -1551,14 +1680,16 @@ Hooks.on("midi-qol.preTargetDamageApplication", (tokenOrDoc, extra) => {
   const target = coerceToken(tokenOrDoc);
   const actor = target?.actor ?? tokenOrDoc?.actor;
   const { sourceToken, sourceActor, who } = attackerFromMidi(extra);
-  const types = extractDamageTypes(extra?.damageItem, extra?.ditem, extra?.workflow?.damageList);
-  discoverDamageFromAttack(actor, types, {
+  const extracted = extractDamageTypes(extra?.damageItem, extra?.ditem, extra?.workflow?.damageList, extra?.workflow);
+  discoverDamageFromAttack(actor, extracted, {
     token: target,
     sourceToken,
     targetTokenId: target?.id ?? tokenOrDoc?.id ?? null,
     discoveredBy: who.name,
     discoveredByUuid: sourceActor?.uuid ?? who.actorUuid,
-    discoveredByActor: sourceActor
+    discoveredByActor: sourceActor,
+    item: extra?.item ?? extra?.workflow?.item ?? null,
+    workflow: extra?.workflow ?? null
   }, "midi-qol.preTargetDamageApplication");
 });
 
@@ -1567,14 +1698,16 @@ Hooks.on("midi-qol.isDamaged", (tokenOrDoc, extra) => {
   const target = coerceToken(tokenOrDoc);
   const actor = target?.actor ?? tokenOrDoc?.actor;
   const { sourceToken, sourceActor, who } = attackerFromMidi(extra);
-  const types = extractDamageTypes(extra?.damageItem, extra?.ditem, extra?.workflow?.damageList);
-  discoverDamageFromAttack(actor, types, {
+  const extracted = extractDamageTypes(extra?.damageItem, extra?.ditem, extra?.workflow?.damageList, extra?.workflow);
+  discoverDamageFromAttack(actor, extracted, {
     token: target,
     sourceToken,
     targetTokenId: target?.id ?? tokenOrDoc?.id ?? null,
     discoveredBy: who.name,
     discoveredByUuid: sourceActor?.uuid ?? who.actorUuid,
-    discoveredByActor: sourceActor
+    discoveredByActor: sourceActor,
+    item: extra?.item ?? extra?.workflow?.item ?? null,
+    workflow: extra?.workflow ?? null
   }, "midi-qol.isDamaged");
 });
 
